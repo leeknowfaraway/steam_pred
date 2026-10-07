@@ -26,9 +26,11 @@ def exp_name(a):
     if a.arch in ("gru",):
         parts.append(f"h{a.hidden}")
     parts.append(f"w{a.window}")
-    parts.append(f"s{a.seed}")
+    if abs(a.dropout - 0.2) > 1e-9:          # 扫参区分度(P2-5): 防同名互覆工件
+        parts.append(f"d{a.dropout:g}")
     if abs(a.lambda_ev - 0.3) > 1e-9:
         parts.append(f"ev{a.lambda_ev:g}")
+    parts.append(f"s{a.seed}")
     return "_".join(parts)
 
 
@@ -47,7 +49,6 @@ def main():
     ap.add_argument("--epochs", type=int, default=60)
     ap.add_argument("--patience", type=int, default=8)
     ap.add_argument("--device", default="auto")
-    ap.add_argument("--workers", type=int, default=0)
     a = ap.parse_args()
 
     import torch
@@ -66,6 +67,9 @@ def main():
     print(f"[data] 装配 {time.time()-t0:.0f}s train={len(data['train'])} "
           f"valid={len(data['valid'])} test={len(data['test']) if data['test'] else 0}")
     tr, va = data["train"], data["valid"]
+    if len(tr) == 0 or len(va) == 0:
+        raise SystemExit(f"可用训练窗/验证窗为0(train={len(tr)}, valid={len(va)}), "
+                         "拒绝产出未训练模型")
 
     model = M.build_model(a.arch, n_in=data["cols"], seq=a.window + 1,
                           hidden=a.hidden, dropout=a.dropout).to(device)
@@ -88,12 +92,12 @@ def main():
     use_amp = device.startswith("cuda")
     scaler = torch.amp.GradScaler(enabled=use_amp)
 
-    def run_epoch(split, shuffle, train_mode):
+    def run_epoch(split, shuffle, train_mode, epoch_seed):
         model.train(train_mode)
         tot, nb = 0.0, 0
         parts = {"pinball": 0.0, "mse": 0.0, "bce": 0.0}
         for x, y, mask, ynow, ev in split.batches(a.batch, shuffle=shuffle,
-                                                  seed=a.seed):
+                                                  seed=epoch_seed):
             xt = torch.from_numpy(x).to(device, non_blocking=True)
             yt = torch.from_numpy(np.where(mask, y, 0.0)).to(device)
             mt = torch.from_numpy(mask).to(device)
@@ -116,9 +120,10 @@ def main():
 
     best, best_ep, hist, t0 = float("inf"), -1, [], time.time()
     for ep in range(1, a.epochs + 1):
-        trl, trd = run_epoch(tr, True, True)
+        # 逐epoch换洗牌种子(P3-2): 固定种子60轮同批序, 不利于SGD混合
+        trl, trd = run_epoch(tr, True, True, a.seed * 1000 + ep)
         with torch.no_grad():
-            val, vad = run_epoch(va, False, False)
+            val, vad = run_epoch(va, False, False, a.seed)
         hist.append(dict(epoch=ep, train=round(trl, 4), valid=round(val, 4),
                          **{f"va_{k}": round(v, 4) for k, v in vad.items()}))
         mark = ""
@@ -128,19 +133,19 @@ def main():
                         "config": cfg_out, "epoch": ep, "valid": val},
                        out_dir / "best.pt")
             mark = " *"
-        print(f"[{ep:3d}] train={trl:.4f} valid_pinball={val:.4f}"
+        print(f"[{ep:3d}] train={trl:.4f} valid_loss={val:.4f}"
               f" (pin{vad['pinball']:.4f} mse{vad['mse']:.4f}"
               f" bce{vad['bce']:.4f}){mark}")
         if ep - best_ep >= a.patience:
             print(f"[early] patience={a.patience} 到期, 停在 epoch {ep}")
             break
-    metrics = dict(best_valid_pinball=best, best_epoch=best_ep,
+    metrics = dict(best_valid_loss=best, best_epoch=best_ep,
                    epochs_ran=len(hist), seconds=round(time.time() - t0),
                    n_params=n_par, pos_weight=data["pos_weight"],
                    n_train=len(tr), n_valid=len(va), hist=hist)
     (out_dir / "metrics.json").write_text(
         json.dumps(metrics, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"[done] {exp_name(a)}: best valid_pinball={best:.4f} @epoch{best_ep}, "
+    print(f"[done] {exp_name(a)}: best valid_loss={best:.4f} @epoch{best_ep}, "
           f"{metrics['seconds']}s -> {out_dir}")
 
 

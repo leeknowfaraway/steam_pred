@@ -50,8 +50,14 @@ def _rolling_path(cfg):
                                ROOT / "history" / "rolling.csv"))
 
 
+_FRAMES_CACHE = {}
+
+
 def load_frames(cfg):
-    """train.py 同源的宽表装配: 返回 (归档宽表, 测试周宽表或None)."""
+    """train.py 同源的宽表装配: 返回 (归档宽表, 测试周宽表或None).
+
+    进程级缓存: eval 按窗长分组时每组都调 prepare->load_frames, 同一 config
+    反复读几百MB归档纯属浪费(对抗审查R1 P3-14); 键=数据文件清单。"""
     import train
     files = list(cfg["paths"]["train_csv"])
     known = {str((ROOT / f).resolve()) for f in files}
@@ -65,10 +71,15 @@ def load_frames(cfg):
                 files.append(str(r))
         except Exception:
             pass
+    key = (tuple(files), tuple(cfg["paths"]["test_csv"]))
+    hit = _FRAMES_CACHE.get("key")
+    if hit == key:
+        return _FRAMES_CACHE["val"]
     df = train.load_wide(cfg, files)
     test = train.load_wide(cfg, cfg["paths"]["test_csv"], required=False)
     if test is not None and len(test) == 0:
         test = None
+    _FRAMES_CACHE["key"], _FRAMES_CACHE["val"] = key, (df, test)
     return df, test
 
 

@@ -32,6 +32,11 @@ import pandas as pd
 import predict_live as pl
 from pi_source import make_source
 from rules import RiskEngine
+# 模块级导入(2026-10-07托盘冒烟实锤修复): tag2cls_map 此前只在
+# update_state 函数内 import(局部绑定), build_state_json 的
+# "分类器阈值通道映射"引用的是模块命名空间 -> 引擎首轮目标就位后
+# /api/state 每次调用 NameError, 页面只剩错误横幅
+from units import U, tag2cls_map
 
 ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) \
     else Path(__file__).resolve().parent
@@ -146,6 +151,16 @@ class UiState:
 
 
 STATE = UiState()
+TRAY = None       # --tray 模式下的托盘实例(main里赋值; 引擎线程死亡时发气泡)
+
+
+def _engine_error_balloon(msg):
+    """引擎转error时托盘气泡一次(红图标+ui.log之外的可感知通道, 只发一次)."""
+    if TRAY is not None:
+        try:
+            TRAY.balloon("预测引擎异常", msg[:200])
+        except Exception:
+            pass
 
 
 def update_state(res, wide, cfg):
@@ -164,7 +179,6 @@ def update_state(res, wide, cfg):
                 t["actual"].extend(sorted(got - set(t["actual"])))
                 t["actual"] = deque(sorted(set(t["actual"]))[-2400:], maxlen=2400)
         # 主汽压设定线
-        from units import U, tag2cls_map
         if U(cfg, "MPSP") in wide.columns and "主汽压" in STATE.targets:
             sp = tail[U(cfg, "MPSP")].dropna()
             got = {(epoch_min(k), round(float(v), 3)) for k, v in sp.items()}
@@ -287,13 +301,16 @@ def engine_loop(cfg, args, pred_holder):
                 err_streak += 1
                 STATE.engine_msg = f"{type(e).__name__}: {e}"
                 if err_streak >= 5:
-                    STATE.engine_status = "error"
+                    if STATE.engine_status != "error":
+                        STATE.engine_status = "error"
+                        _engine_error_balloon(STATE.engine_msg)  # 只在转error那一次发
                 print(f"[ui][error] ({err_streak}连续) {STATE.engine_msg}")
             i += 1
             wake.wait(timeout=max(interval, 0.05))
             wake.clear()
     except Exception as e:
         STATE.engine_status, STATE.engine_msg = "error", str(e)
+        _engine_error_balloon(str(e))
         print(f"[ui][fatal] {e}")
 
 
@@ -1078,6 +1095,8 @@ def main():
                              console_hwnd=console_hwnd)
         tray.start()
         _tray.install_excepthook(tray)
+        global TRAY
+        TRAY = tray    # 引擎线程死亡时经它发气泡(_engine_error_balloon)
         print(f"[ui] 托盘模式: 图标在右下角, 右键菜单操作; 日志= output/ui.log")
     try:
         httpd = ThreadingHTTPServer((host, args.port), Handler)

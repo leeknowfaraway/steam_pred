@@ -21,10 +21,10 @@ if not errorlevel 1 (
     netstat -ano | findstr /c:":8050 " | findstr /c:"LISTENING"
     tasklist | findstr /i "steam_pred"
     echo.
-    echo An old steam_pred is still running (probably double-clicked,
+    echo An old steam_pred is still running ^(probably double-clicked,
     echo listening on 127.0.0.1 only - that is why pages show
-    echo "disconnected" and other PCs see nothing).
-    echo Close ALL steam_pred windows (or taskkill /IM steam_pred.exe /F),
+    echo "disconnected" and other PCs see nothing^).
+    echo Close ALL steam_pred windows ^(or taskkill /IM steam_pred.exe /F^),
     echo then run this bat again.
     echo.
     pause
@@ -61,5 +61,5 @@ echo                           - error page means blocked, see firewall
 echo.
 echo [tray] 本程序已转入托盘后台运行(右下角图标), 误关本窗口不影响服务
 echo        找服务=看右下角, 右键图标可打开界面/查看状态/退出。
-steam_pred.exe ui --host 0.0.0.0 --tray
+start "steam_pred" steam_pred.exe ui --host 0.0.0.0 --tray
 pause

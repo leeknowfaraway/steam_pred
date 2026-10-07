@@ -255,17 +255,33 @@ class TestEvalUtils:
         point.update({("reheat_steam_temp", h): {"rmse": 2.0}
                       for h in (3, 5, 10, 15)})
         tbl = {k: {"rmse_mean": v["rmse"]} for k, v in point.items()}
+        evd = [{"target": "main", "n_events": 2},
+               {"target": "reheat", "n_events": 5}]
         evf = {"main": {"recall_mean": 0.8, "false_day_mean": 1.0},
                "reheat": {"recall_mean": 0.7, "false_day_mean": 2.0}}
         base = {"point": point, "event": {"main": {"recall": 0.5},
                                           "reheat": {"recall": 0.6}}}
         lin = {k: {"rmse_mean": v["rmse"] * 2} for k, v in point.items()}
-        v, _ = gate_verdict(tbl, evf, base, lin)
+        v, _ = gate_verdict(tbl, evf, evd, base, lin)
         assert v == "go"
         tbl_bad = {k: {"rmse_mean": v["rmse"] * 2} for k, v in point.items()}
-        v2, _ = gate_verdict(tbl_bad, evf, base, lin)
-        assert v2 == "no_go"          # RMSE不过 且 也未必胜线性
-        # 止损分支: RMSE不过但事件全绿且胜线性
-        lin_worse = {k: {"rmse_mean": v["rmse"] * 3} for k, v in point.items()}
-        v3, _ = gate_verdict(tbl_bad, evf, base, lin_worse)
-        assert v3 == "partial_event"
+        # RMSE不过但事件全绿: 对齐A5的止损分支(不要求胜DLinear)
+        v2, _ = gate_verdict(tbl_bad, evf, evd, base, lin)
+        assert v2 == "partial_event"
+        # RMSE不过 且事件也失败 -> no_go
+        evf_bad = {"main": {"recall_mean": 0.1, "false_day_mean": 1.0},
+                   "reheat": {"recall_mean": 0.7, "false_day_mean": 9.0}}
+        v2b, _ = gate_verdict(tbl_bad, evf_bad, evd, base, lin)
+        assert v2b == "no_go"
+        # 止损分支(P2-4对齐A5): RMSE不过但事件全绿即进 partial_event,
+        # 不要求打赢 DLinear(回归弱正是回归留LGBM的原因)
+        v3, det = gate_verdict(tbl_bad, evf, evd, base, None)
+        assert v3 == "partial_event" and det["c4"]["ok"] is False
+        # cls对照缺失 = 未验证, C2 fail-closed(对抗审查R1 P2-3)
+        v4, det4 = gate_verdict(tbl, evf, evd, {"point": point, "event": {}}, lin)
+        assert det4["c2"][0]["ok"] is False and v4 == "no_go"
+        # 测试周0事件 = 不可判(➖), 不计入否决
+        evd0 = [{"target": "main", "n_events": 0},
+                {"target": "reheat", "n_events": 5}]
+        v5, det5 = gate_verdict(tbl, evf, evd0, base, lin)
+        assert det5["c2"][0]["na"] is True and v5 == "go"

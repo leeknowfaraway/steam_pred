@@ -51,15 +51,17 @@ def render(size):
 
 
 def ico_entry(px, size):
-    """32bpp BMP-in-ICO 条目字节(含AND掩码; 顶部透明由alpha承担)."""
+    """32bpp BMP-in-ICO 条目字节. AND掩码按DWORD行对齐(16px=4B/行, 32px=4B/行,
+    一般式 ((size+31)//32)*4 —— 之前16px条目少一半字节, 靠目录偏移巧合不串位)."""
     hdr = struct.pack("<IiiHHIIiiII", 40, size, size * 2, 1, 32, 0,
-                      size * size * 4 + (size * size) // 8, 0, 0, 0, 0)
+                      size * size * 4 + ((size + 31) // 32) * 4 * size, 0, 0, 0, 0)
     xor = bytearray()
     for y in range(size - 1, -1, -1):           # bottom-up
         for x in range(size):
             r_, g, b, a = px[y][x]
             xor += bytes((b, g, r_, a))
-    andmask = bytearray((size * size) // 8)     # 全0(alpha足够)
+    and_row = ((size + 31) // 32) * 4           # 每行DWORD对齐补零
+    andmask = bytearray(and_row * size)         # 全0(alpha足够)
     return hdr + bytes(xor) + bytes(andmask)
 
 

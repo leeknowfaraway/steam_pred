@@ -51,9 +51,6 @@ COLOR_WINDOW = 5
 IDI_APPLICATION = 32512
 GWLP_HINSTANCE = -6
 
-_ulp64 = ctypes.c_ulonglong if ctypes.sizeof(ctypes.c_void_p) == 8 else ctypes.c_ulong
-
-
 class WNDCLASSW(ctypes.Structure):
     _fields_ = [("style", wt.UINT), ("lpfnWndProc", ctypes.c_void_p),
                 ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int),
@@ -62,14 +59,22 @@ class WNDCLASSW(ctypes.Structure):
                 ("lpszMenuName", wt.LPCWSTR), ("lpszClassName", wt.LPCWSTR)]
 
 
+class GUID(ctypes.Structure):
+    _fields_ = [("Data1", wt.DWORD), ("Data2", wt.WORD), ("Data3", wt.WORD),
+                ("Data4", wt.BYTE * 8)]
+
+
 class NOTIFYICONDATAW(ctypes.Structure):
+    # guidItem 必须是16字节GUID结构(对抗审查R1 P2-3): 之前用8字节c_ulonglong
+    # 在x64上靠"hBalloonIcon恰好排在其后"的数字巧合才正确, 32位/未来用
+    # NIF_GUID时必错; 结构对齐后 x64/x86 都与SDK一致
     _fields_ = [("cbSize", wt.DWORD), ("hWnd", wt.HWND), ("uID", wt.UINT),
                 ("uFlags", wt.UINT), ("uCallbackMessage", wt.UINT),
                 ("hIcon", wt.HICON), ("szTip", wt.WCHAR * 128),
                 ("dwState", wt.DWORD), ("dwStateMask", wt.DWORD),
                 ("szInfo", wt.WCHAR * 256), ("uVersion", wt.UINT),
                 ("szInfoTitle", wt.WCHAR * 64), ("dwInfoFlags", wt.DWORD),
-                ("guidItem", _ulp64), ("hBalloonIcon", wt.HICON)]
+                ("guidItem", GUID), ("hBalloonIcon", wt.HICON)]
 
 
 def _windll():
@@ -77,6 +82,23 @@ def _windll():
         ctypes.WinDLL("kernel32", use_last_error=True), \
         ctypes.WinDLL("shell32", use_last_error=True), \
         ctypes.WinDLL("gdi32", use_last_error=True)
+
+
+_U32 = None
+
+
+def u32():
+    """带签名约定的 user32(进程级单例). 不设 argtypes 时 ctypes 把参数按
+    32位 int 转换 —— DefWindowProcW 的 lParam 是指针量级的 LPARAM, 冒烟
+    实测每条非托盘消息 OverflowError(回调被"Exception ignored"吞掉);
+    restype 也必须按 8 字节 LRESULT, 否则返回值被截断."""
+    global _U32
+    if _U32 is None:
+        u = ctypes.WinDLL("user32", use_last_error=True)
+        u.DefWindowProcW.restype = ctypes.c_longlong
+        u.DefWindowProcW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+        _U32 = u
+    return _U32
 
 
 # ------------------------------------------------------------------ 可单测的纯逻辑
@@ -119,10 +141,11 @@ MENU_OPEN, MENU_COPY, MENU_STATUS, MENU_LOGDIR, MENU_CONSOLE, MENU_MODEL, \
 
 
 def menu_items(model_text):
-    """菜单规格: [(id, 文本, 是否可点)]; MENU_MODEL 只读展示(disabled)."""
+    """菜单规格: [(id, 文本, 是否可点)]; MENU_MODEL 只读展示(disabled).
+    状态页用 /api/state(实测路由; 计划文档里的 /api/status 是笔误)."""
     return [(MENU_OPEN, "打开界面", True),
             (MENU_COPY, "复制本机访问地址", True),
-            (MENU_STATUS, "查看状态(/api/status)", True),
+            (MENU_STATUS, "查看状态(/api/state)", True),
             (MENU_LOGDIR, "打开日志文件夹(output/)", True),
             (MENU_CONSOLE, "显示控制台(调试)", True),
             (MENU_MODEL, model_text, False),
@@ -131,7 +154,10 @@ def menu_items(model_text):
 
 class TeeStream:
     """stdout/stderr tee 到 output/ui.log(现场排障靠这个文件, 托盘形态下
-    控制台默认不可见); 原流是管道/已关闭时只写文件不炸。"""
+    控制台默认不可见); 原流是管道/已关闭时只写文件不炸。
+    超5MB轮转成 ui.log.1(保留一份), 数月连续运行不至于无限增长。"""
+
+    MAX_BYTES = 5 * 1024 * 1024
 
     def __init__(self, orig, log_path, lock):
         self._orig, self._path, self._lock = orig, log_path, lock
@@ -142,6 +168,9 @@ class TeeStream:
             try:
                 if self._fh is None:
                     self._path.parent.mkdir(parents=True, exist_ok=True)
+                    if self._path.exists() \
+                            and self._path.stat().st_size > self.MAX_BYTES:
+                        self._path.replace(self._path.with_suffix(".log.1"))
                     self._fh = open(self._path, "a", encoding="utf-8",
                                     errors="replace", buffering=1)
                 self._fh.write(s)
@@ -195,7 +224,8 @@ def _color_icon(user32, gdi32, rgb):
     hdc = user32.GetDC(0)
     mem = gdi32.CreateCompatibleDC(hdc)
     hbmp = gdi32.CreateCompatibleBitmap(hdc, w, h)
-    gdi32.SelectObject(mem, hbmp)
+    old = gdi32.SelectObject(mem, hbmp)
+    gdi32.SelectObject(mem, old)   # MSDN: SetDIBits时位图不得处于选中状态(P3-3)
     class BMIH(ctypes.Structure):
         _fields_ = [("biSize", wt.DWORD), ("biWidth", wt.LONG),
                     ("biHeight", wt.LONG), ("biPlanes", wt.WORD),
@@ -243,6 +273,8 @@ class TrayApp:
         self.hwnd = None
         self._nid = None
         self._icons = {}                      # rgb -> hicon 缓存
+        self._file_icon = None                # 随包ico句柄(_run里加载一次)
+        self._added = False                   # NIM_ADD是否成功(失败30s重试)
         self._dead = threading.Event()
         self._exit_requested = False          # 菜单退出: 收尾后 os._exit
         self._thread = threading.Thread(target=self._run, daemon=True,
@@ -257,10 +289,14 @@ class TrayApp:
         self._thread.start()
 
     def stop(self):
-        """请求退出(幂等): 发退出消息让泵线程走干净收尾(NIM_DELETE+销毁窗)."""
+        """请求退出(幂等): 发退出消息并等泵线程干净收尾(NIM_DELETE+销毁窗).
+
+        等待是必要的(对抗审查R1 P2-4): 主线程发完消息就结束进程的话,
+        daemon泵线程可能还没跑到NIM_DELETE就被回收 -> 托盘留幽灵图标。"""
         if self._dead.is_set() or not self.hwnd:
             return
         ctypes.WinDLL("user32").PostMessageW(self.hwnd, TRAY_QUIT, 0, 0)
+        self._dead.wait(timeout=2.0)
 
     # ---- 对外动作(任意线程)
     def balloon(self, title, text, timeout_ms=10000):
@@ -295,11 +331,13 @@ class TrayApp:
         return self._icons[rgb]
 
     def _load_file_icon(self):
-        """随包 steam_pred.ico(品牌图); 缺失回退 None(用色态圆盘)."""
+        """随包 steam_pred.ico(品牌图); 缺失回退 None(用色态圆盘).
+        restype=c_void_p: 默认c_int会截断64位句柄(对抗审查R1 P3-2)。"""
         ico = ROOT / "steam_pred.ico"
         if not ico.exists():
             return None
         u = ctypes.WinDLL("user32")
+        u.LoadImageW.restype = ctypes.c_void_p
         return u.LoadImageW(0, str(ico), IMAGE_ICON, 0, 0, LR_LOADFROMFILE) or None
 
     def refresh(self, use_file_icon=None):
@@ -319,6 +357,7 @@ class TrayApp:
     # ---- 消息泵
     def _run(self):
         user32, kernel32, shell32, _ = _windll()
+        kernel32.GetModuleHandleW.restype = ctypes.c_void_p   # P3-2: 防句柄截断
         hinst = kernel32.GetModuleHandleW(None)
         cls = WNDCLASSW()
         cls.style = CS_VREDRAW | CS_HREDRAW
@@ -328,32 +367,28 @@ class TrayApp:
         if not user32.RegisterClassW(ctypes.byref(cls)):
             print("[tray] RegisterClassW 失败(托盘不可用, 服务本体不受影响)")
             return
+        # 隐藏顶层窗口(非HWND_MESSAGE): TrackPopupMenu/SetForegroundWindow 对
+        # message-only窗口不生效(菜单无法正常弹出/失焦关闭), 托盘标准做法
         self.hwnd = user32.CreateWindowExW(
             0, "SteamPredTrayWnd", "steam_pred tray", 0,
-            0, 0, 0, 0, HWND_MESSAGE, None, hinst, None)
+            0, 0, 0, 0, None, None, hinst, None)
         if not self.hwnd:
             print("[tray] CreateWindowEx 失败(托盘不可用, 服务本体不受影响)")
             return
-        nid = NOTIFYICONDATAW()
-        nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
-        nid.hWnd = self.hwnd
-        nid.uID = 1
-        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
-        nid.uCallbackMessage = TRAY_MSG
-        nid.hIcon = int(self._load_file_icon() or self._icon_for_state())
-        nid.szTip = tooltip_text(self.state_getter, self.cfg)[:127]
-        self._nid = nid
-        if not shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid)):
-            print("[tray] Shell_NotifyIconW(NIM_ADD) 失败(Explorer未就位?)")
-        # 文件图标优先常驻; 色态在 30s 刷新时接管(计划B3: 颜色态复用停滞检测)
-        file_icon = self._load_file_icon()
+        # 文件图标只加载一次(P3-1), 常驻优先; 色态在30s刷新时接管(计划B3)
+        self._file_icon = self._load_file_icon()
+        self._added = False
+        self._try_add(shell32)
         user32.SetTimer(self.hwnd, 1, 30000, None)
-        self.refresh(use_file_icon=file_icon or None)
+        self.refresh(use_file_icon=self._file_icon)
 
         msg = wt.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
             if msg.message == WM_TIMER:
-                self.refresh()
+                if not self._added:          # P3-4: Explorer未就绪时30s重试ADD
+                    self._try_add(shell32)
+                self.refresh(use_file_icon=self._file_icon if self._added
+                             and self._file_icon else None)
                 continue
             user32.TranslateMessage(ctypes.byref(msg))
             user32.DispatchMessageW(ctypes.byref(msg))
@@ -364,6 +399,22 @@ class TrayApp:
             # 回收; 状态已在 on_exit 落盘 —— live_state.json 沿用现有机制)
             os._exit(0)
 
+    def _try_add(self, shell32):
+        nid = NOTIFYICONDATAW()
+        nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
+        nid.hWnd = self.hwnd
+        nid.uID = 1
+        nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
+        nid.uCallbackMessage = TRAY_MSG
+        nid.hIcon = int(self._file_icon or self._icon_for_state())
+        nid.szTip = tooltip_text(self.state_getter, self.cfg)[:127]
+        self._nid = nid
+        self._added = bool(shell32.Shell_NotifyIconW(NIM_ADD,
+                                                     ctypes.byref(nid)))
+        if not self._added:
+            print("[tray] Shell_NotifyIconW(NIM_ADD) 失败(Explorer未就位?), "
+                  "30s后重试")
+
     def _teardown(self, shell32, user32):
         try:
             if self.hwnd:
@@ -373,6 +424,12 @@ class TrayApp:
                                               ctypes.byref(self._nid))
                 user32.DestroyWindow(self.hwnd)
                 user32.PostQuitMessage(0)
+            # 图标句柄统一回收(P3-1): OS兜底之外的第一道干净
+            for h in list(self._icons.values()) + [self._file_icon]:
+                if h:
+                    user32.DestroyIcon(int(h))
+            self._icons.clear()
+            self._file_icon = None
         except Exception as e:
             print(f"[tray] 收尾异常: {e}")
         finally:
@@ -380,7 +437,7 @@ class TrayApp:
 
     # ---- 窗口过程
     def _proc(self, hwnd, msg, wparam, lparam):
-        user32 = ctypes.WinDLL("user32")
+        user32 = u32()
         if msg == TRAY_MSG:
             lo = lparam & 0xFFFF
             if lo == WM_LBUTTONDBLCLK:
@@ -396,14 +453,20 @@ class TrayApp:
     # ---- 菜单/动作
     def _popup_menu(self, user32):
         user32.SetForegroundWindow(self.hwnd)   # MSDN: 否则菜单无法失焦关闭
-        shell32 = ctypes.WinDLL("shell32")
-        menu = shell32.CreatePopupMenu()
+        # CreatePopupMenu/AppendMenuW/DestroyMenu 都是 user32 导出
+        # (对抗审查R1 P1-1: 调在 shell32 上 AttributeError 被回调吞掉,
+        #  右键菜单完全打不开 —— 静态测试防回归见 test_tray)
+        menu = user32.CreatePopupMenu()
         for mid, text, enabled in menu_items(model_gen_text(self.cfg)):
             mf = 0 if enabled else 0x0001       # MF_GRAYED=1 只读项
-            shell32.AppendMenuW(menu, mf, mid, text)
+            user32.AppendMenuW(menu, mf, mid, text)
+
+        class POINT(ctypes.Structure):
+            _fields_ = [("x", wt.LONG), ("y", wt.LONG)]
+        pt = POINT()
+        user32.GetCursorPos(ctypes.byref(pt))   # 必须给POINT出参, 裸调必炸
         cmd = user32.TrackPopupMenu(menu, TPM_RETURNCMD,
-                                    user32.GetCursorPos().x,
-                                    user32.GetCursorPos().y, 0, self.hwnd, None)
+                                    pt.x, pt.y, 0, self.hwnd, None)
         user32.PostMessageW(self.hwnd, WM_NULL, 0, 0)   # MSDN: 菜单后必发
         user32.DestroyMenu(menu)
         self._dispatch(cmd)
@@ -414,7 +477,7 @@ class TrayApp:
         elif cmd == MENU_COPY:
             self._copy_url()
         elif cmd == MENU_STATUS:
-            self._open_url(self.url + "/api/status")
+            self._open_url(self.url + "/api/state")
         elif cmd == MENU_LOGDIR:
             self._open_dir()
         elif cmd == MENU_CONSOLE:
@@ -427,8 +490,7 @@ class TrayApp:
             except Exception as e:
                 print(f"[tray] on_exit异常: {e}")
             self._exit_requested = True
-            user32 = ctypes.WinDLL("user32")
-            user32.PostMessageW(self.hwnd, TRAY_QUIT, 0, 0)
+            u32().PostMessageW(self.hwnd, TRAY_QUIT, 0, 0)
             # 泵线程收到TRAY_QUIT -> 干净收尾(NIM_DELETE+DestroyWindow)后
             # 由 _run 尾部 os._exit(0) 结束进程
 
@@ -445,10 +507,15 @@ class TrayApp:
 
     def _copy_url(self):
         try:
-            # 免PowerShell(现场无): cmd 的 set /p 管道写剪贴板(无尾换行)
-            subprocess.run(["cmd", "/c", f'echo|set /p="{self.url}"|clip'],
-                           capture_output=True)
-            self.balloon("已复制", self.url)
+            # 免PowerShell(现场无): cmd 的 set /p 管道写剪贴板(无尾换行)。
+            # URL不含空格/特殊字符 -> 不加引号: 加引号时 subprocess 的
+            # list2cmdline 转义成 \" 会被 cmd 原样吐进剪贴板(对抗审查R1 P1-2)
+            r = subprocess.run(["cmd", "/c", f"echo|set /p={self.url}|clip"],
+                               capture_output=True)
+            if r.returncode in (0, 1):   # set /p 对空变量名恒返回1, 属正常
+                self.balloon("已复制", self.url)
+            else:
+                print(f"[tray] 复制失败 rc={r.returncode}")
         except Exception as e:
             print(f"[tray] 复制失败: {e}")
 

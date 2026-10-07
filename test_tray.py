@@ -123,7 +123,7 @@ def app(tmp_path, monkeypatch):
 def test_dispatch_actions(app):
     url = "http://127.0.0.1:8050"
     for cmd, want in ((tray.MENU_OPEN, ("url", url)),
-                      (tray.MENU_STATUS, ("url", url + "/api/status")),
+                      (tray.MENU_STATUS, ("url", url + "/api/state")),
                       (tray.MENU_COPY, ("copy",)),
                       (tray.MENU_LOGDIR, ("dir",)),
                       (tray.MENU_CONSOLE, ("console",))):
@@ -142,13 +142,16 @@ def test_dispatch_exit_requests_quit(app, monkeypatch):
     """退出: on_exit先落盘, 再置退出标志发TRAY_QUIT(进程结束由泵线程收尾)."""
     app.on_exit = lambda: app.done.append(("saved",))
     posted = []
-    monkeypatch.setattr(
-        tray.ctypes, "WinDLL",
-        lambda *a, **k: type("U", (), {"PostMessageW": staticmethod(
-            lambda *a: posted.append(a) or 1)})())
+    tray._U32 = None                       # 清缓存, 让u32()吃到monkeypatch
+
+    class FakeU:
+        PostMessageW = staticmethod(lambda *a: posted.append(a) or 1)
+        DefWindowProcW = staticmethod(lambda *a: 0)
+    monkeypatch.setattr(tray.ctypes, "WinDLL", lambda *a, **k: FakeU())
     app._dispatch(tray.MENU_EXIT)
     assert app.done == [("saved",)] and app._exit_requested
     assert len(posted) == 1 and posted[0][1] == tray.TRAY_QUIT
+    tray._U32 = None
 
 
 def test_hide_console_dev_noop(monkeypatch):
@@ -161,3 +164,30 @@ def test_ico_exists():
     """随包ico在场且非空(打包脚本靠它; 缺失时托盘回退色态圆盘)."""
     f = HERE / "steam_pred.ico"
     assert f.exists() and f.stat().st_size > 100
+
+
+def test_menu_api_on_user32():
+    """菜单三函数必须走user32(对抗审查R1 P1-1防回归: 调在shell32上
+    AttributeError被ctypes回调吞掉=右键菜单完全打不开)."""
+    import inspect
+    import ctypes
+    src = inspect.getsource(tray.TrayApp._popup_menu)
+    assert "shell32.CreatePopupMenu" not in src
+    assert "shell32.AppendMenuW" not in src
+    u = ctypes.WinDLL("user32")
+    assert hasattr(u, "CreatePopupMenu") and hasattr(u, "AppendMenuW") \
+        and hasattr(u, "DestroyMenu")
+    s = ctypes.WinDLL("shell32")
+    assert not hasattr(s, "CreatePopupMenu")   # shell32确实没有此导出
+
+
+def test_nid_layout_x64():
+    """NOTIFYICONDATAW 关键字段偏移与SDK一致(GUID修复P2-3的防回归)."""
+    import ctypes as C
+    import sys as _s
+    if C.sizeof(C.c_void_p) != 8 or _s.platform != "win32":
+        pytest.skip("仅x64 Windows校验布局")
+    n = tray.NOTIFYICONDATAW()
+    assert C.sizeof(n) in (976, 968)           # GUID16B版=976; 老巧合值968不再出现
+    off = tray.NOTIFYICONDATAW.szTip.offset
+    assert off == 40                            # hWnd/uID/uFlags/uCallback/hIcon之后

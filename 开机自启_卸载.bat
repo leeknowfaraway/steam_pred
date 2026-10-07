@@ -5,6 +5,6 @@ if exist "%LNK%" (
     del "%LNK%"
     echo [OK] 自启动已卸载
 ) else (
-    echo [NOTE] 未发现自启动项(本就未安装)
+    echo [NOTE] 未发现自启动项^(本就未安装^)
 )
 pause

@@ -52,7 +52,7 @@ class TCNNet(nn.Module):
     感受野255≥窗长121 —— 计划表里4层通道数给不出1..64空洞, 按感受野≥121补齐),
     残差+dropout, 取 t 时刻通道向量 → 同款 trunk/头. ~0.9M."""
 
-    def __init__(self, n_in, channels=(64, 96, 128, 192, 192, 192, 192),
+    def __init__(self, n_in, seq=121, channels=(64, 96, 128, 192, 192, 192, 192),
                  kernel=3, dropout=0.2, trunk=256):
         super().__init__()
         blocks = []
@@ -63,6 +63,9 @@ class TCNNet(nn.Module):
         self.blocks = nn.Sequential(*blocks)
         self.receptive = 1 + sum((kernel - 1) * 2 ** i
                                  for i in range(len(channels)))
+        if self.receptive < seq:
+            # 守卫在构造器里(对抗审查R1 P2-6): 不经build_model直接构造也要拦
+            raise ValueError(f"TCN感受野{self.receptive} < 窗长{seq}, 需加层")
         self.trunk = nn.Sequential(nn.Linear(c_prev, trunk), nn.GELU(),
                                    nn.Dropout(dropout))
         self.q, self.ev = _heads_from(trunk)
@@ -124,10 +127,7 @@ def build_model(arch, n_in, seq, **kw):
                       layers=int(kw.get("layers", 2)),
                       dropout=float(kw.get("dropout", 0.2)))
     if arch == "tcn":
-        m = TCNNet(n_in, dropout=float(kw.get("dropout", 0.2)))
-        if m.receptive < seq:
-            raise ValueError(f"TCN感受野{m.receptive} < 窗长{seq}, 需加层")
-        return m
+        return TCNNet(n_in, seq=seq, dropout=float(kw.get("dropout", 0.2)))
     if arch == "dlinear":
         return DLinearNet(n_in, seq)
     raise ValueError(f"未知架构: {arch}")
@@ -142,7 +142,7 @@ def loss_fn(pred, y, ymask, ev, pos_weight, lambda_ev=0.3):
     """
     q = pred["q"]                                 # (B,2,H,3)
     qs = torch.as_tensor(QUANTILES, device=q.device,
-                         dtype=q.dtype).view(1, 1, 1, N_Q)
+                         dtype=torch.float32).view(1, 1, 1, N_Q)
     err = (y.unsqueeze(-1) - q)                   # (B,2,H,3)
     pin = torch.maximum(qs * err, (qs - 1.0) * err)
     m = ymask.unsqueeze(-1)
