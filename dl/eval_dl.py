@@ -225,6 +225,9 @@ def eval_run(run_dir: Path, data, baselines):
         if data.get(name):
             data[name].set_norm(nz["mu"].astype(np.float32),
                                 nz["sigma"].astype(np.float32))
+            if "y_mu" in nz:      # 旧工件无标签统计量 -> 保守拒绝混评
+                data[name].ymu = nz["y_mu"].astype(np.float32)
+                data[name].ysig = nz["y_sig"].astype(np.float32)
     test = data["test"]
     if test is None:
         print(f"[eval][skip] {run_dir.name}: 无测试数据(test_csv缺失)")

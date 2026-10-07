@@ -161,8 +161,8 @@ def loss_fn(pred, y, ymask, ev, pos_weight, lambda_ev=0.3):
 
 @torch.no_grad()
 def predict_split(model, split, batch_size=2048, device="cpu", amp=False):
-    """整切分推理: 返回 (q[N,2,H,3], evprob[N,2], y[N,2,H], mask[N,2,H],
-    ynow[N,2], times[N]) —— eval_dl 直接吃。"""
+    """整切分推理: 返回 (q[N,2,H,3]工程量纲, evprob[N,2], y[N,2,H]原始,
+    mask[N,2,H], ynow[N,2], times[N]) —— q已按split的标签统计量反归一化。"""
     model.eval()
     qs, evs, ys, ms, yns = [], [], [], [], []
     for x, y, mask, ynow, ev in split.batches(batch_size, shuffle=False):
@@ -180,4 +180,4 @@ def predict_split(model, split, batch_size=2048, device="cpu", amp=False):
     y = np.concatenate(ys) if ys else np.zeros((0, N_T, N_H), np.float32)
     m = np.concatenate(ms) if ms else np.zeros((0, N_T, N_H), bool)
     yn = np.concatenate(yns) if yns else np.zeros((0, N_T), np.float32)
-    return q, ev, y, m, yn, split.starts_times()
+    return split.denorm_q(q.astype(np.float32)), ev, y, m, yn, split.starts_times()

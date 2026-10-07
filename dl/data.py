@@ -133,6 +133,11 @@ class SplitData:
                     ev[k, a:b] = over_cls.build_labels(col.iloc[a:b],
                                                        self.max_h).to_numpy()
         self.ev = ev                                                     # (2,N)
+        # 标签 z-score(训练目标空间): 头从0起步学540℃量级太慢(DLinear实测
+        # 60epoch仍RMSE~170℃, 全部轮次耗在爬偏置上); 统计量从train算, 随
+        # 工件保存, eval侧反归一化回工程量纲
+        self.ymu = np.zeros((len(TARGET_KEYS), len(self.horizons)), np.float32)
+        self.ysig = np.ones((len(TARGET_KEYS), len(self.horizons)), np.float32)
         # 可用窗起点: 窗与标签前瞻都落在同一段内
         starts = []
         for a, b in _segments(df.index):
@@ -161,6 +166,14 @@ class SplitData:
         self.arr = (self.raw - mu) / sigma
         self.arr = np.nan_to_num(self.arr, nan=0.0, posinf=0.0, neginf=0.0
                                  ).astype(np.float32)
+
+    def y_normalized(self, y):
+        """原始标签 -> 训练目标空间(z-score); 非有限处置0(靠mask屏蔽)."""
+        return (y - self.ymu[None]) / self.ysig[None]
+
+    def denorm_q(self, q):
+        """归一化分位输出 [N,2,H,3] -> 工程量纲(℃)."""
+        return (q * self.ysig[None, :, :, None]) + self.ymu[None, :, :, None]
 
     def __len__(self):
         return len(self.starts)
@@ -242,12 +255,23 @@ def prepare(cfg, window=120, horizons=HORIZONS, verbose=True):
         warnings.simplefilter("ignore", category=RuntimeWarning)
         mu = np.nanmean(train.raw, axis=0)
         sigma = np.nanstd(train.raw, axis=0)
+        # 标签统计量: 只用进入训练批次的窗末样本(与pos_weight同分母口径)
+        s = train.starts
+        for k in range(len(TARGET_KEYS)):
+            for hi in range(len(train.horizons)):
+                v = train.y[k][s][:, hi]
+                v = v[np.isfinite(v)]
+                if len(v):
+                    train.ymu[k, hi] = float(np.mean(v))
+                    train.ysig[k, hi] = float(max(np.std(v), 1e-3))
     train.set_norm(mu, sigma)
     valid.set_norm(mu, sigma)
+    valid.ymu, valid.ysig = train.ymu, train.ysig
     out["train"], out["valid"] = train, valid
     if test_df is not None:
         test = SplitData("test", test_df, tags, window, horizons)
         test.set_norm(mu, sigma)
+        test.ymu, test.ysig = train.ymu, train.ysig
         out["test"] = test
     else:
         out["test"] = None

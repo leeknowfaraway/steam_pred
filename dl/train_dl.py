@@ -83,7 +83,8 @@ def main():
     (out_dir / "config.json").write_text(
         json.dumps(cfg_out, ensure_ascii=False, indent=1), encoding="utf-8")
     np.savez(out_dir / "norm.npz", mu=data["train"].norm[0],
-             sigma=data["train"].norm[1], tags=np.array(data["tags"]))
+             sigma=data["train"].norm[1], tags=np.array(data["tags"]),
+             y_mu=data["train"].ymu, y_sig=data["train"].ysig)
     print(f"[model] {a.arch} 参数量={n_par/1e6:.2f}M device={device}")
 
     pos_w = torch.tensor([data["pos_weight"][k] for k in D.TARGET_KEYS],
@@ -99,7 +100,9 @@ def main():
         for x, y, mask, ynow, ev in split.batches(a.batch, shuffle=shuffle,
                                                   seed=epoch_seed):
             xt = torch.from_numpy(x).to(device, non_blocking=True)
-            yt = torch.from_numpy(np.where(mask, y, 0.0)).to(device)
+            # 标签进训练目标空间(z-score): 头不用从0爬到540℃, 非有限置0靠mask
+            ytz = np.where(mask, split.y_normalized(y), 0.0)
+            yt = torch.from_numpy(ytz.astype(np.float32)).to(device)
             mt = torch.from_numpy(mask).to(device)
             et = torch.from_numpy(ev).to(device)
             with torch.autocast(device_type=device.split(":")[0], enabled=use_amp):

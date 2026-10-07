@@ -193,12 +193,14 @@ class TestModels:
         pw = torch.ones(2)
         loss, det = M.loss_fn(pred, y, m, ev, pw, 0.3)
         assert loss.item() < 1e-3 and det["mse"] < 1e-6
-        # mask: 被掩样本即使预测离谱也不计入
-        pred2 = {"q": pred["q"] + 1000.0, "ev": pred["ev"]}
+        # mask: 被掩目标即使预测离谱也不计入(只偏移目标0, 目标1保持完美)
+        q2 = pred["q"].clone()
+        q2[:, 0, :, :] += 1000.0
+        pred2 = {"q": q2, "ev": pred["ev"]}
         m2 = m.clone()
         m2[0, 0, :] = False
         _, det2 = M.loss_fn(pred2, y, m2, ev, pw, 0.3)
-        assert det2["mse"] < 1e-6                               # 全掩目标不吃误差
+        assert det2["mse"] < 1e-6 and det2["pinball"] < 1e-6
 
     @pytest.mark.parametrize("arch", ["gru", "tcn", "dlinear"])
     def test_one_step_overfit(self, arch):
