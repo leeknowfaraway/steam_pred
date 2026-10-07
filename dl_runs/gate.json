@@ -1,0 +1,111 @@
+{
+ "verdict": "no_go",
+ "best_fam": "gru_h192_w120_ev0.1",
+ "detail": {
+  "c1": [
+   {
+    "target": "main_steam_temp",
+    "horizon": 3,
+    "lgbm": 0.8160468577062997,
+    "dl": 1.1640276908874512,
+    "limit": 0.8568492005916147,
+    "ok": false
+   },
+   {
+    "target": "main_steam_temp",
+    "horizon": 5,
+    "lgbm": 0.993127996958044,
+    "dl": 1.5815860033035278,
+    "limit": 1.0427843968059463,
+    "ok": false
+   },
+   {
+    "target": "main_steam_temp",
+    "horizon": 10,
+    "lgbm": 1.252282930311052,
+    "dl": 1.7740657329559326,
+    "limit": 1.3148970768266048,
+    "ok": false
+   },
+   {
+    "target": "main_steam_temp",
+    "horizon": 15,
+    "lgbm": 1.2949024283342725,
+    "dl": 1.7830655574798584,
+    "limit": 1.3596475497509861,
+    "ok": false
+   },
+   {
+    "target": "reheat_steam_temp",
+    "horizon": 3,
+    "lgbm": 1.323227087926636,
+    "dl": 1.7743608951568604,
+    "limit": 1.3893884423229677,
+    "ok": false
+   },
+   {
+    "target": "reheat_steam_temp",
+    "horizon": 5,
+    "lgbm": 2.0183288286126144,
+    "dl": 2.338892936706543,
+    "limit": 2.1192452700432454,
+    "ok": false
+   },
+   {
+    "target": "reheat_steam_temp",
+    "horizon": 10,
+    "lgbm": 3.062960702194104,
+    "dl": 3.724593162536621,
+    "limit": 3.2161087373038093,
+    "ok": false
+   },
+   {
+    "target": "reheat_steam_temp",
+    "horizon": 15,
+    "lgbm": 3.865393395106376,
+    "dl": 4.09041690826416,
+    "limit": 4.058663064861695,
+    "ok": false
+   }
+  ],
+  "c2": [
+   {
+    "target": "main",
+    "cls": 0.0,
+    "dl": 1.0,
+    "na": false,
+    "ok": true,
+    "note": ""
+   },
+   {
+    "target": "reheat",
+    "cls": 1.0,
+    "dl": 0.95,
+    "na": false,
+    "ok": false,
+    "note": ""
+   }
+  ],
+  "c3": [
+   {
+    "target": "main",
+    "dl": 2.621458641483673,
+    "na": false,
+    "ok": true
+   },
+   {
+    "target": "reheat",
+    "dl": 1.9660939811127547,
+    "na": false,
+    "ok": true
+   }
+  ],
+  "c4": {
+   "dl_mean": 2.2788761109113693,
+   "dlinear_mean": 4.9277882774670925,
+   "better_combos": 8,
+   "total": 8,
+   "ok": true
+  }
+ }
+}

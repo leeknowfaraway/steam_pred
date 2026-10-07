@@ -1,0 +1,35 @@
+{
+ "arch": "dlinear",
+ "seed": 10,
+ "window": 120,
+ "hidden": 192,
+ "dropout": 0.2,
+ "lambda_ev": 0.3,
+ "lr": 0.001,
+ "wd": 0.0001,
+ "batch": 512,
+ "epochs": 60,
+ "patience": 8,
+ "horizons": [
+  3,
+  5,
+  10,
+  15
+ ],
+ "quantiles": [
+  0.1,
+  0.5,
+  0.9
+ ],
+ "target_tags": {
+  "main": "01:23TE07",
+  "reheat": "01:23TE11"
+ },
+ "event_tags": {
+  "main": "01:02TE92",
+  "reheat": "01:02TE31"
+ },
+ "cols": 147,
+ "n_params": 462488,
+ "device": "cuda"
+}

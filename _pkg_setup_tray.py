@@ -125,8 +125,10 @@ def main():
         assert exe.stat().st_mtime >= (HERE / f).stat().st_mtime, \
             f"dist陈旧: exe早于{f}, 重跑PyInstaller"
     r = subprocess.run([str(exe), "ui", "--help"], capture_output=True,
-                       text=True, timeout=120)
-    assert "--tray" in (r.stdout + r.stderr), "冻结exe不认识--tray(重打包!)"
+                       text=True, encoding="utf-8", errors="replace",
+                       timeout=120)
+    assert "--tray" in ((r.stdout or "") + (r.stderr or "")), \
+        "冻结exe不认识--tray(重打包!)"
     print(f"[check] 冻结exe: ui --help 含 --tray (mtime+解析双防线通过)")
     print(f"[check] 1号机包: 模型34, --tray+ico+自启bat就位")
     print(f"[check] 2号机包: models/data空, config=02, 端口8051, 托盘资产就位")
