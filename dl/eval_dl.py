@@ -418,7 +418,12 @@ def main():
     fams = tbl[tbl["arch"].isin(["gru", "tcn"])]["fam"].unique()
     best_fam = None
     if len(fams):
-        rank = tbl[tbl["fam"].isin(fams)].groupby("fam")["rmse"].mean()
+        # 胜者族过滤(R2 P3-2): 单种子家族(扫参/消融变体)不进主位 —— 门禁判定
+        # 不落在一次抽样的数字上; 全部为单种子时回退取全部(不至于无胜者)
+        fam_seeds = tbl[tbl["fam"].isin(fams)].groupby("fam")["seed"].nunique()
+        multi = fam_seeds[fam_seeds >= 2].index.tolist()
+        cand = multi if multi else fams.tolist()
+        rank = tbl[tbl["fam"].isin(cand)].groupby("fam")["rmse"].mean()
         best_fam = str(rank.idxmin())
     lin_fams = tbl[tbl["arch"] == "dlinear"]["fam"].unique()
     lin_fam = str(lin_fams[0]) if len(lin_fams) else None

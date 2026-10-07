@@ -1071,11 +1071,24 @@ def main():
     print(f"[ui] 网页界面: {url}  (Ctrl+C退出)")
     if not args.no_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    # 先绑端口再起托盘(R2 P3-3): 端口被占时还没创建托盘图标, 恢复控制台给
+    # 可读提示退出 —— 不留"hover才消失"的幽灵图标, 注释与行为一致。
+    try:
+        httpd = ThreadingHTTPServer((host, args.port), Handler)
+    except OSError as e:
+        # 重复双击exe/计划任务与手动同时启动: 端口被占给可读提示而不是裸traceback
+        print(f"[ui] 无法监听 {host}:{args.port}({e}); 端口被占用?"
+              f" 若界面已在另一窗口运行请直接使用该窗口")
+        pred = ENGINE.get("pred")
+        if pred is not None:
+            try:
+                pred._save_state()
+            except Exception:
+                pass
+        sys.exit(1)
     # 托盘后台(《实现_P1深度学习与托盘后台.md》Part B): 控制台隐藏+托盘常驻+
-    # 日志tee; HTTP/engine原路径不动。先绑端口再起托盘 —— 端口被占时恢复
-    # 控制台给可读提示, 不让"看不见的失败"发生在托盘形态下。
+    # 日志tee; HTTP/engine原路径不动。
     tray = None
-    console_hwnd = None
     if args.tray:
         import tray as _tray
         console_hwnd = _tray.hide_console()
@@ -1098,22 +1111,6 @@ def main():
         global TRAY
         TRAY = tray    # 引擎线程死亡时经它发气泡(_engine_error_balloon)
         print(f"[ui] 托盘模式: 图标在右下角, 右键菜单操作; 日志= output/ui.log")
-    try:
-        httpd = ThreadingHTTPServer((host, args.port), Handler)
-    except OSError as e:
-        # 重复双击exe/计划任务与手动同时启动: 端口被占给可读提示而不是裸traceback
-        if console_hwnd:
-            import tray as _tray
-            _tray.show_console(console_hwnd)
-        print(f"[ui] 无法监听 {host}:{args.port}({e}); 端口被占用?"
-              f" 若界面已在另一窗口运行请直接使用该窗口")
-        pred = ENGINE.get("pred")
-        if pred is not None:
-            try:
-                pred._save_state()
-            except Exception:
-                pass
-        sys.exit(1)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

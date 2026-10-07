@@ -168,9 +168,13 @@ class TeeStream:
             try:
                 if self._fh is None:
                     self._path.parent.mkdir(parents=True, exist_ok=True)
-                    if self._path.exists() \
-                            and self._path.stat().st_size > self.MAX_BYTES:
-                        self._path.replace(self._path.with_suffix(".log.1"))
+                    self._fh = open(self._path, "a", encoding="utf-8",
+                                    errors="replace", buffering=1)
+                elif self._fh.tell() > self.MAX_BYTES:
+                    # 运行期轮转(R2 P3-1): 只在启动首写检查的话, 进程不重启
+                    # 就永远不再轮转, 数月运行 ui.log 无限增长
+                    self._fh.close()
+                    self._path.replace(self._path.with_suffix(".log.1"))
                     self._fh = open(self._path, "a", encoding="utf-8",
                                     errors="replace", buffering=1)
                 self._fh.write(s)
