@@ -1,0 +1,11 @@
+pandas>=2.0
+numpy>=1.24
+lightgbm>=4.0
+pyyaml>=6.0
+openpyxl>=3.1
+requests>=2.28
+# afsdk模式(程序直连PI, 推荐默认)额外需要; 运行机器还需装有PI客户端(装过PI DataLink即含AF SDK):
+pythonnet>=3.0
+# --fast 快层Parquet存储需要(缺失自动降级每日CSV, 不影响其他功能):
+pyarrow>=14
+

@@ -1,0 +1,24 @@
+{
+ "reheat": {
+  "threshold": 0.65,
+  "horizon_min": 15,
+  "trained_at": "2026-09-22 18:42:40",
+  "valid_auc": 0.7937,
+  "n_train": 239376,
+  "n_valid": 59845,
+  "pos_train": 7305,
+  "pos_valid": 2865,
+  "best_iter": 44
+ },
+ "main": {
+  "threshold": 0.7,
+  "horizon_min": 15,
+  "trained_at": "2026-09-22 18:42:42",
+  "valid_auc": 0.7706,
+  "n_train": 239376,
+  "n_valid": 59845,
+  "pos_train": 1980,
+  "pos_valid": 735,
+  "best_iter": 33
+ }
+}

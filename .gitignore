@@ -1,0 +1,21 @@
+# 构建产物/部署包(3GB级)不入库
+部署包*/
+build_pkg/
+*.zip
+
+# 运行期产物
+__pycache__/
+.pytest_cache/
+.mimosa/
+output/
+state/
+history/
+dl_runs/**/*.pt
+dl_runs/**/norm.npz
+*.log
+
+# 模型备份目录(历史代际, 现役models/入库)
+models_bak_*/
+
+# dev 工具脚本本地缓存
+.cache/

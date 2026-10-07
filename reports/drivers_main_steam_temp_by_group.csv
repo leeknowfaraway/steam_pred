@@ -1,0 +1,15 @@
+﻿分组,占比%,累计%
+main_steam,35.57,35.6
+load_turbine,14.07,49.6
+steam_path_temp,12.290000000000001,61.9
+目标自身惯性,11.68,73.6
+spray_water,8.34,82.0
+fuel,4.99,86.9
+feedwater,2.67,89.6
+reheat_path_temp,2.6300000000000003,92.2
+reheat_steam,2.57,94.8
+air_smoke,2.12,96.9
+日内时钟,1.23,98.2
+wall_temp,1.12,99.3
+drum_only,0.75,100.0
+burner_tilt,0.0,100.0
