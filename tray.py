@@ -245,6 +245,8 @@ def _color_icon(user32, gdi32, rgb):
                     ("hbmColor", wt.HBITMAP)]
     hmask = gdi32.CreateBitmap(w, h, 1, 1, bytes(and_bytes))
     ii = ICONINFO(True, 0, 0, hmask, hbmp)
+    user32.CreateIconIndirect.restype = wt.HICON   # 64位HICON防截断
+    user32.CreateIconIndirect.argtypes = [ctypes.POINTER(ICONINFO)]
     hicon = user32.CreateIconIndirect(ctypes.byref(ii))
     gdi32.DeleteObject(hbmp)
     gdi32.DeleteObject(hmask)
@@ -357,7 +359,19 @@ class TrayApp:
     # ---- 消息泵
     def _run(self):
         user32, kernel32, shell32, _ = _windll()
-        kernel32.GetModuleHandleW.restype = ctypes.c_void_p   # P3-2: 防句柄截断
+        # 签名约定(冻结冒烟实锤): GetModuleHandleW 返回64位HINSTANCE(高熵
+        # ASLR下超32位), 无argtypes的CreateWindowExW按c_int转换直接
+        # OverflowError -> 托盘线程死在窗口创建。相关句柄API统一显式声明。
+        kernel32.GetModuleHandleW.restype = ctypes.c_void_p
+        kernel32.GetModuleHandleW.argtypes = [wt.LPCWSTR]
+        user32.CreateWindowExW.restype = wt.HWND
+        user32.CreateWindowExW.argtypes = [
+            wt.DWORD, wt.LPCWSTR, wt.LPCWSTR, wt.DWORD,
+            wt.INT, wt.INT, wt.INT, wt.INT,
+            wt.HWND, wt.HMENU, wt.HINSTANCE, wt.LPVOID]
+        user32.RegisterClassW.restype = wt.ATOM
+        user32.RegisterClassW.argtypes = [ctypes.POINTER(WNDCLASSW)]
+        user32.DestroyIcon.argtypes = [wt.HICON]
         hinst = kernel32.GetModuleHandleW(None)
         cls = WNDCLASSW()
         cls.style = CS_VREDRAW | CS_HREDRAW
