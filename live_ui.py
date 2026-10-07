@@ -1007,6 +1007,9 @@ def main():
                     help="自动重训周期天数(0=关; 实测建议1=每天, 见reports/retrain_cadence.csv)")
     ap.add_argument("--auto-retrain-at", default=None, metavar="HH:MM",
                     help="周期重训定时到点(如04:00=每天凌晨四点; 不设=满days天即触发)")
+    ap.add_argument("--tray", action="store_true",
+                    help="托盘后台运行(误关控制台不再杀服务; 图标右下角, 右键菜单操作; "
+                         "仅frozen隐藏控制台, dev保留; 日志tee到output/ui.log)")
     args = ap.parse_args()
 
     cfg = pl.load_cfg()
@@ -1051,10 +1054,38 @@ def main():
     print(f"[ui] 网页界面: {url}  (Ctrl+C退出)")
     if not args.no_browser:
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
+    # 托盘后台(《实现_P1深度学习与托盘后台.md》Part B): 控制台隐藏+托盘常驻+
+    # 日志tee; HTTP/engine原路径不动。先绑端口再起托盘 —— 端口被占时恢复
+    # 控制台给可读提示, 不让"看不见的失败"发生在托盘形态下。
+    tray = None
+    console_hwnd = None
+    if args.tray:
+        import tray as _tray
+        console_hwnd = _tray.hide_console()
+        _tray.setup_tee()
+        def _state():
+            with STATE.lock:
+                return {"status": STATE.engine_status, "last_ts": STATE.last_ts,
+                        "stale": STATE.stale}
+        def _save_and_exit():
+            pred = ENGINE.get("pred")
+            if pred is not None:
+                try:
+                    pred._save_state()
+                except Exception:
+                    pass
+        tray = _tray.TrayApp(cfg, url, _state, _save_and_exit,
+                             console_hwnd=console_hwnd)
+        tray.start()
+        _tray.install_excepthook(tray)
+        print(f"[ui] 托盘模式: 图标在右下角, 右键菜单操作; 日志= output/ui.log")
     try:
         httpd = ThreadingHTTPServer((host, args.port), Handler)
     except OSError as e:
         # 重复双击exe/计划任务与手动同时启动: 端口被占给可读提示而不是裸traceback
+        if console_hwnd:
+            import tray as _tray
+            _tray.show_console(console_hwnd)
         print(f"[ui] 无法监听 {host}:{args.port}({e}); 端口被占用?"
               f" 若界面已在另一窗口运行请直接使用该窗口")
         pred = ENGINE.get("pred")
@@ -1077,6 +1108,8 @@ def main():
                 pred._save_state()
             except Exception:
                 pass
+        if tray:
+            tray.stop()   # Ctrl+C退出也走干净收尾(图标NIM_DELETE)
 
 
 if __name__ == "__main__":

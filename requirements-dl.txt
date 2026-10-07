@@ -1,0 +1,15 @@
+# 深度学习一期(P1)训练依赖 —— 仅开发机专用 venv, 现场部署零依赖:
+#   py -3.11 -m venv F:\venvs\steam_pred_dl
+#   F:\venvs\steam_pred_dl\Scripts\pip install torch==2.5.1+cu121 ^
+#       -f https://mirrors.aliyun.com/pytorch-wheels/cu121/
+#   F:\venvs\steam_pred_dl\Scripts\pip install -r requirements-dl.txt
+# 现场 requirements.txt 一字不动; predict_live/live_ui/train 不 import torch
+# (dl/ 包只在离线 CLI 与 dev venv 中被使用)。
+torch==2.5.1+cu121 ; platform_system == "Windows"
+# 数据管线复用 train.load_wide / over_cls(事件口径), 需要同款基础栈:
+pandas>=2.0
+numpy>=1.24
+lightgbm>=4.0
+pyyaml>=6.0
+# 测试:
+pytest>=8.0
