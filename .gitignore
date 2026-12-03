@@ -17,5 +17,8 @@ dl_runs/**/norm.npz
 # 模型备份目录(历史代际, 现役models/入库)
 models_bak_*/
 
+# A/B门禁实验沙箱(4GB级真实运行数据, 不入公开库; 结论已落 train_ab/A_B门禁报告)
+train_ab/
+
 # dev 工具脚本本地缓存
 .cache/
