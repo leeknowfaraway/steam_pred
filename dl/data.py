@@ -29,7 +29,8 @@ ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) \
 TARGET_KEYS = ("main", "reheat")
 TARGET_TAGS = {"main": "01:23TE07", "reheat": "01:23TE11"}   # Y 的来源(机侧考核点)
 EVENT_TAGS = {"main": "01:02TE92", "reheat": "01:02TE31"}    # 事件标签来源(炉侧)
-HORIZONS = (3, 5, 10, 15)
+HORIZONS = (3, 5)   # 2026-10-21与生产同步砍掉10/15(DL一期价值/分位头只做[3,5],
+                    # 长提前量归事件头); 要复跑长视野对照实验时在此临时改回
 MAX_H = max(HORIZONS)
 QUANTILES = (0.1, 0.5, 0.9)
 EMBARGO_DAYS = 1          # 切分边界(含测试窗)两侧的数据丢弃

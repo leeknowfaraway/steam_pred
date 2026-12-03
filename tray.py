@@ -14,7 +14,11 @@ Shell_NotifyIconW(零新依赖: spec 排除清单含 PIL/pywin32, ctypes=stdlib,
   - 崩溃: sys.excepthook → 气泡(NIF_INFO) + 日志落盘;
   - 退出: NIM_DELETE + DestroyWindow → 落盘状态 → 进程结束;
   - 消息泵在独立 daemon 线程(与 engine/retrain 并列的第4个线程),
-    HTTP/engine 原路径一行不动。
+    HTTP/engine 原路径一行不动;
+  - 关窗幸存(2026-10-24, install_close_guard): 菜单"显示控制台"重新亮出
+    的窗口被X时, CTRL_CLOSE_EVENT处理器FreeConsole摘除本进程 —— 窗口
+    照关, 服务活着(Ctrl+C/注销/关机不拦); 之后再"显示控制台"由
+    AllocConsole新开一屏并重绑tee屏显端。
 """
 import ctypes
 import ctypes.wintypes as wt
@@ -46,6 +50,8 @@ SW_HIDE, SW_SHOW = 0, 5
 LR_LOADFROMFILE = 0x0010
 IMAGE_ICON = 1
 TPM_RETURNCMD = 0x0100
+CTRL_C_EVENT, CTRL_BREAK_EVENT, CTRL_CLOSE_EVENT = 0, 1, 2
+CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT = 5, 6
 CS_VREDRAW, CS_HREDRAW = 0x0001, 0x0002
 COLOR_WINDOW = 5
 IDI_APPLICATION = 32512
@@ -203,13 +209,39 @@ class TeeStream:
             pass
 
 
+TEE_OUT, TEE_ERR = None, None   # setup_tee登记; 关窗幸存后AllocConsole重绑用
+
+
 def setup_tee():
     """--tray 时接管 stdout/stderr; 返回 (TeeStream, TeeStream)."""
+    global TEE_OUT, TEE_ERR
     lock = threading.Lock()
     p = ROOT / "output" / "ui.log"
     sys.stdout = TeeStream(sys.stdout, p, lock)
     sys.stderr = TeeStream(sys.stderr, p, lock)
-    return sys.stdout, sys.stderr
+    TEE_OUT, TEE_ERR = sys.stdout, sys.stderr
+    return TEE_OUT, TEE_ERR
+
+
+def _open_conout():
+    return open("CONOUT$", "w", encoding="utf-8", errors="replace",
+                buffering=1)
+
+
+def reattach_console_output():
+    """AllocConsole后把tee的屏显端换到新console(TeeStream._orig原指向的
+    旧console句柄已随关窗作废, 文件侧不受影响); dev形态(stdout未接管)跳过.
+    返回是否重绑成功 —— 失败时只是屏显缺失, 排障仍看output/ui.log。"""
+    rebind = [t for t in (TEE_OUT, TEE_ERR) if isinstance(t, TeeStream)]
+    if not rebind:
+        return False
+    try:
+        for t in rebind:
+            t._orig = _open_conout()
+    except OSError as e:
+        print(f"[tray] CONOUT$重开失败({e}); 屏显缺失, 文件日志照常")
+        return False
+    return True
 
 
 # ------------------------------------------------------------------ 图标
@@ -545,8 +577,22 @@ class TrayApp:
             print(f"[tray] 打开日志目录失败: {e}")
 
     def _show_console(self):
-        if self.console_hwnd:
-            ctypes.WinDLL("user32").ShowWindow(self.console_hwnd, SW_SHOW)
+        """显示控制台; 关窗幸存(FreeConsole)后原hwnd已废 -> 现查现显,
+        没有console就AllocConsole新开一屏并重绑tee屏显端(文件侧照写)."""
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.GetConsoleWindow.restype = wt.HWND
+        hwnd = k.GetConsoleWindow()
+        if hwnd:
+            ctypes.WinDLL("user32").ShowWindow(hwnd, SW_SHOW)
+            self.console_hwnd = hwnd
+            return
+        k.AllocConsole.restype = wt.BOOL
+        if not k.AllocConsole():
+            print("[tray] AllocConsole 失败(屏显不可用; 文件日志照常)")
+            return
+        k.SetConsoleTitleW.argtypes = [wt.LPCWSTR]
+        k.SetConsoleTitleW("steam_pred 控制台(调试)")
+        reattach_console_output()
 
 
 # ------------------------------------------------------------------ 控制台/崩溃钩子
@@ -569,6 +615,52 @@ def show_console(hwnd):
     """恢复控制台(绑定失败报错前/菜单"显示控制台"用)."""
     if hwnd:
         ctypes.WinDLL("user32").ShowWindow(hwnd, SW_SHOW)
+
+
+_CLOSE_GUARD = None   # WINFUNCTYPE实例模块级引用(回调被GC=崩溃, 同_wndproc)
+
+
+def make_close_guard(tray=None):
+    """构造关窗幸存处理器(只构造不安装; 单测直接调handler按事件断言分支)."""
+    def on_ctrl(ctrl_type):
+        if ctrl_type == CTRL_CLOSE_EVENT:
+            try:
+                ctypes.WinDLL("kernel32").FreeConsole()
+            except Exception:
+                pass
+            if tray is not None:
+                try:
+                    tray.balloon("控制台已关闭", "服务仍在托盘后台运行(右下角图标)")
+                except Exception:
+                    pass
+            return 1
+        return 0     # Ctrl+C(KeyboardInterrupt干净退出)/注销/关机随系统走
+    return ctypes.WINFUNCTYPE(wt.BOOL, wt.DWORD)(on_ctrl)
+
+
+def install_close_guard(tray=None):
+    """frozen托盘形态装"关控制台X不杀进程"钩子(2026-10-24).
+
+    默认行为: 控制台窗口点X -> Windows给挂在console上的进程发
+    CTRL_CLOSE_EVENT, 处理器返回/超时后进程被TerminateProcess —— 菜单
+    "显示控制台"重新亮出的窗口一旦被X, 服务即死, 这是"关闭后托盘运行"
+    语义的最后一块缺口。处理器内FreeConsole把本进程从console摘除:
+    窗口照关, 服务活着(win32经典存活技巧; tee屏显端写死句柄有
+    try/except兜底, 文件日志不受影响)。仅frozen装 —— dev终端关窗=
+    正常退出, 同hide_console的B4取向。
+    """
+    global _CLOSE_GUARD
+    if not getattr(sys, "frozen", False):
+        return None
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.SetConsoleCtrlHandler.restype = wt.BOOL
+    k.SetConsoleCtrlHandler.argtypes = [ctypes.c_void_p, wt.BOOL]
+    handler = make_close_guard(tray)
+    if not k.SetConsoleCtrlHandler(handler, 1):
+        print("[tray] SetConsoleCtrlHandler 失败(关窗幸存不生效, 服务不受影响)")
+        return None
+    _CLOSE_GUARD = handler
+    return handler
 
 
 def install_excepthook(tray=None, log_path=None):

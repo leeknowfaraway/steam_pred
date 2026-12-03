@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
-"""组装部署包_20261007_托盘版: 两号机版基础上叠加托盘后台(Part B).
+"""组装部署包_20261021_视野收敛版: 托盘全功能基础上预测视野收敛为[3,5].
 
 用法: python _pkg_setup_tray.py   (须先完成 PyInstaller: build_pkg/dist 就绪)
 
-与 _pkg_setup_2u.py 的差异:
-  - 新增 steam_pred.ico / 开机自启_安装.bat / 开机自启_卸载.bat(双包);
-  - 启动_局域网.bat 用仓库根目录的 --tray 版(GBK 编码, 末行带 --tray);
-  - 升级说明 = 升级说明_20261007_托盘后台版.txt;
-  - spec 零改动(tray.py 为普通模块, PyInstaller 字节码分析可收)。
+与 20261008托盘全功能版的差异:
+  - config.yaml/config_u2.yaml horizons=[3,5](砍10/15档, 依据见config注释);
+  - 1号机包models=现役18模型文件(8回归+8区间+2分类器, h10/h15已删);
+  - 升级说明 = 升级说明_20261021_视野收敛版.txt;
+  - live_ui 横轴未来端随视野自适应(exe需重打)。
 """
 import shutil
 import subprocess
@@ -20,8 +20,8 @@ DIST = HERE / "build_pkg" / "dist"
 BASE_ZIP = HERE / "部署包_20260925_全功能合并版.zip"
 BASE = HERE / "build_pkg" / "base_0925"
 
-P1 = HERE / "部署包_20261007_托盘版_1号机升级"
-P2 = HERE / "部署包_20261007_托盘版_2号机全新"
+P1 = HERE / "部署包_20261021_视野收敛版_1号机全新"
+P2 = HERE / "部署包_20261021_视野收敛版_2号机全新"
 Z1 = P1.with_suffix(".zip")
 Z2 = P2.with_suffix(".zip")
 
@@ -42,16 +42,18 @@ def copy_new(pkg: Path):
     shutil.copytree(DIST / "steam_pred" / "_internal", pkg / "_internal")
     for f in ("config.yaml", "config_u2.yaml", "taglist_u1.csv", "taglist_u2.csv",
               "fast_tags.csv", "fast_tags_u2.csv", "README.md",
-              "升级说明_20261007_托盘后台版.txt"):
+              "升级说明_20261021_视野收敛版.txt"):
         shutil.copy(HERE / f, pkg / f)
     # 托盘资产 + --tray 版启动bat(仓库根目录即权威版本); ui_diag.bat 来自
     # 0925基底(随包诊断工具, PowerShell依赖为遗留现状)
     for f in TRAY_FILES:
         shutil.copy(HERE / f, pkg / f)
     shutil.copy(HERE / "启动_局域网.bat", pkg / "启动_局域网.bat")
-    (pkg / "models").mkdir(exist_ok=True)
+    # 2026-10-21: 先清空基底(0925)带来的旧models再拷现役 —— 砍h10/h15后
+    # 基底里的34模型会残留旧档(单纯覆盖不删除), 出厂自检模型数兜底
+    fresh(pkg / "models").mkdir()
     for f in (HERE / "models").iterdir():
-        shutil.copy(f, pkg / "models" / f.name)   # 1号机现役34模型+meta+cls
+        shutil.copy(f, pkg / "models" / f.name)   # 1号机现役18模型(8回归+8区间+2分类器)+meta(2026-10-21砍h10/h15)
 
 
 def retext_gbk(p: Path, old: str, new: str):
@@ -77,14 +79,23 @@ def main():
             z.extractall(BASE)
     base_dir = next(BASE.iterdir())
 
-    # ---------- 1号机升级包 ----------
+    # ---------- 1号机全新包(2026-10-21应用户要求改全新安装形态) ----------
+    # 全新语义: 不携带任何现场运行时残留 —— 显式建空 state/history/output/
+    # reports; models(现役18)+data(1号机历史CSV重训语料)仍随包, 解压即用
     fresh(P1)
     shutil.copytree(base_dir, P1)
     copy_new(P1)
+    for d in ("state", "history", "output", "reports"):
+        if (P1 / d).exists():
+            fresh(P1 / d)
+        (P1 / d).mkdir()
 
     # ---------- 2号机全新包 ----------
     fresh(P2)
     shutil.copytree(P1, P2)
+    # 基底(0925)携带的.mimosa扫描器历史(9月遗留json)不属于部署物, 两包都清
+    for pkg in (P1, P2):
+        shutil.rmtree(pkg / ".mimosa", ignore_errors=True)
     shutil.copy(HERE / "config_u2.yaml", P2 / "config.yaml")
     for d in ("models", "data"):
         fresh(P2 / d)
@@ -105,8 +116,12 @@ def main():
     assert (c1.get("unit_prefix", "01")) == "01"
     assert c2["unit_prefix"] == "02" and c2["paths"]["taglist"] == "taglist_u2.csv"
     assert int(c2["ui"]["port"]) == 8051
-    assert len(list((P1 / "models").glob("*.txt"))) == 34, "1号机包模型数!=34"
+    assert len(list((P1 / "models").glob("*.txt"))) == 18, "1号机包模型数!=18(8回归+8区间+2分类器)"
     assert not list((P2 / "models").glob("*")), "2号机包models必须为空"
+    for pkg in (P1, P2):   # 全新包纪律: 运行时目录必须为空
+        for d in ("state", "history", "output", "reports"):
+            assert (pkg / d).is_dir() and not any((pkg / d).iterdir()), \
+                f"{pkg.name}/{d} 必须为空目录(全新包不带现场残留)"
     for pkg in (P1, P2):
         for f in TRAY_FILES:
             if f == "ui_diag.bat":
@@ -130,7 +145,7 @@ def main():
     assert "--tray" in ((r.stdout or "") + (r.stderr or "")), \
         "冻结exe不认识--tray(重打包!)"
     print(f"[check] 冻结exe: ui --help 含 --tray (mtime+解析双防线通过)")
-    print(f"[check] 1号机包: 模型34, --tray+ico+自启bat就位")
+    print(f"[check] 1号机包: 模型18, --tray+ico+自启bat就位")
     print(f"[check] 2号机包: models/data空, config=02, 端口8051, 托盘资产就位")
 
     # ---------- zip ----------

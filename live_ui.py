@@ -10,8 +10,8 @@
 
 界面: 目标卡片(主汽温/再热汽温/主汽压; 汽包压力默认隐藏, config ui.hide_cards可改),
   每张显示
-  - 最近2小时实测曲线 + 未来18分钟预测落点(+5/+10/+15)
-  - 历史"+5/+10/+15min预测线"(对齐到其目标时刻, 与实测线直接对比趋势跟踪效果)
+  - 最近2小时实测曲线 + 未来预测落点(视野随config, 当前[3,5])
+  - 历史"+N min预测线"(对齐到其目标时刻, 与实测线直接对比趋势跟踪效果)
   - 超温报警线/主汽压设定线; 顶部报警横幅
 数据来自引擎内存(output/predictions.csv 启动时回放加载), 不重复计算.
 """
@@ -41,7 +41,7 @@ from units import U, tag2cls_map
 ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) \
     else Path(__file__).resolve().parent
 PRED_CSV = ROOT / "output" / "predictions.csv"
-HORIZONS = [5, 10, 15]        # 默认; main()启动时被config horizons覆盖(2026-09-22加3min档)
+HORIZONS = [3, 5]           # 默认; main()启动时被config horizons覆盖(2026-10-21砍10/15档)
 _HCOLORS = {3: "#4dd0e1", 5: "#ffd166", 10: "#ff9f43", 15: "#d789ff"}
 _HCOLOR_POOL = ["#4dd0e1", "#a5d6a7", "#f48fb1", "#ffd166", "#90caf9"]
 INT_MAXLEN = 720            # P10/P90区间历史序列长度(12h; JSON载荷控制, 主线仍2400)
@@ -665,7 +665,7 @@ function renderAdvice(s){
   const a=s.advice||{}, names=Object.keys(a);
   if(!names.length){box.style.display="none";return;}
   let html=`<div class="ahead">🛠 操作建议`+
-    `<span class="asub">模型反演: 假设调整即刻执行并保持, 与不调整的+5/10/15min预测之差=预期收益; `+
+    `<span class="asub">模型反演: 假设调整即刻执行并保持, 与不调整的各视野(3/5min)预测之差=预期收益; `+
     `最小调整量优先, 执行后观察5~10min预测响应再追加</span></div>`;
   names.forEach(n=>{
     const d=a[n];
@@ -824,7 +824,8 @@ function draw(cv,t,now){
   const dpr=window.devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;
   cv.width=w*dpr;cv.height=h*dpr;
   const c=cv.getContext("2d");c.scale(dpr,dpr);c.clearRect(0,0,w,h);
-  const X0=(now||0)-120, X1=Math.max((now||0)+18, X0+130);
+  const futPad=Math.max(...H)+3;  // 横轴未来端=最长视野+3min余量(2026-10-21随[3,5]自适应, 原+18硬编码)
+  const X0=(now||0)-120, X1=Math.max((now||0)+futPad, X0+130);
   let vals=[];
   const series=[["#7ec8ff",2,[],t.actual]];
   H.forEach(hh=>series.push([HC[hh],1.4,[4,3],(t.preds||{})[String(hh)]||[]]));
@@ -1108,6 +1109,7 @@ def main():
                              console_hwnd=console_hwnd)
         tray.start()
         _tray.install_excepthook(tray)
+        _tray.install_close_guard(tray)   # 关窗幸存: X掉重新显示的控制台不再杀服务
         global TRAY
         TRAY = tray    # 引擎线程死亡时经它发气泡(_engine_error_balloon)
         print(f"[ui] 托盘模式: 图标在右下角, 右键菜单操作; 日志= output/ui.log")
